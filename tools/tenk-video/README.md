@@ -71,6 +71,13 @@ How it works:
   block, eyes first.
 - **Identity anchors.** Whatever the glitch chain does to a frame, a ragged
   window around the eyes comes through untouched (`FPost`).
+- **Still between hits, flash on them.** This edition has no raster wobble,
+  no shockwave and no type. `render_faces.Hits` picks the drum hits out of the
+  broadband onsets (they sit on the half-beat grid; the kick band alone follows
+  the bass slides). Each one burns the lit part of the picture white for a
+  frame or two, an 808 is a seven-frame strobe (white-out, negative, three
+  decaying bursts), face changes are snapped onto the hit frame, and the
+  datamosh only pushes while a face is arriving or a hit lands.
 - **Engines** (`portraits.Cast`): lamp lattice, boiling four-tone relief,
   progressive-load pixel cells, low-poly facets, engraved line plates,
   tri-signal "idol" heads, a multi-scale wall of faces, split-face twins,

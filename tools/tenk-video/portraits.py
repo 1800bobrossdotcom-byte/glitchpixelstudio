@@ -282,7 +282,7 @@ class Cast:
         v = up(cmean(S[..., 0], 2), 2) / 255.0
         yy, xx = np.arange(H, dtype=np.float32)[:, None], np.arange(W, dtype=np.float32)[None, :]
         a, b = (xx, yy) if vertical else (yy, xx)
-        ph = ((a + np.sin(b * 0.035 + c.t * 1.3) * 2.0 + v * 5.0) % period) / period
+        ph = ((a + np.sin(b * 0.035) * 2.0 + v * 5.0) % period) / period      # the lines themselves hold still
         on = np.abs(ph - 0.5) * 2 < v * 1.2 - 0.1
         return np.where(on[:, :, None], P[fg], P[bg]), S[..., 1] > 127
 
@@ -360,16 +360,19 @@ class Mosher:
         bx = np.arange(gw, dtype=np.float32)[None, :] + 0.5
         dx, dy = bx - CX / bs + 0 * by, by - EYE_Y / bs + 0 * bx
         r = np.sqrt(dx * dx + dy * dy) + 1e-3
-        th = vnoise(bx * 0.17 + 3.1 + 0 * by, by * 0.17 + c.t * 0.22 + 0 * bx, 91 + tick * 7) * 4 * np.pi
-        mag = push * (3.0 + 10.0 * c.bass + 9.0 * c.kick)
-        rad = push * (2.0 + 9.0 * c.kick + 4.0 * c.sub)
+        th = vnoise(bx * 0.17 + 3.1 + 0 * by, by * 0.17 + 0 * bx, 91 + tick * 7) * 4 * np.pi
+        # nothing drifts on its own: the picture is pushed only while a face is arriving and when a drum hits
+        hp = getattr(c, "hitp", c.kick)
+        arrive = max(0.0, 1.0 - (age + 1.0) / max(dur, 1.0))
+        mag = push * (13.0 * hp + 5.0 * arrive)
+        rad = push * (11.0 * hp + 3.0 * arrive)
         mvx = (np.round((np.cos(th) * mag * 0.6 + dx / r * rad) / 2) * 2).astype(np.int64)
-        mvy = (np.round((np.sin(th) * mag * 0.6 + dy / r * rad + (2.0 + 6.0 * c.sub) * push) / 2) * 2).astype(np.int64)
+        mvy = (np.round((np.sin(th) * mag * 0.6 + dy / r * rad + 3.0 * hp * push) / 2) * 2).astype(np.int64)
         moved = mosh(self.S, mvx, mvy, bs)
         if seep > 0:                                        # the new face ghosts up through the smear
             moved = (moved + (target.astype(np.float32) - moved) * seep).astype(np.uint8)
         thr = r / r.max() * 0.72 + rnd(by, bx, tick * 13 + 5) * 0.28
-        hold = vnoise(bx * 0.21 + c.t * 0.33 + 0 * by, by * 0.21 - c.t * 0.21 + 0 * bx, 31 + tick) < drag
+        hold = vnoise(bx * 0.21 + 0 * by, by * 0.21 + 0 * bx, 31 + tick) < drag
         fresh = ((age + 1.0) / max(dur, 1.0) >= thr) & ~hold
         self.S = np.where(up(fresh, bs)[:, :, None], target, moved)
         return self.S

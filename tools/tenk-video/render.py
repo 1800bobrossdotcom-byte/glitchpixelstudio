@@ -308,6 +308,8 @@ def draw_scene(c, E):
 
 # ============================================================ POST FX =======
 class Post:
+    WORDS = ("TENK", "10K", "T3NK", "G00DN3SS", "0X2710", "TENK 10K")     # pixel type inside glitch blocks
+
     def __init__(self, G):
         self.G = G
         self.prev = np.zeros((H, W, 3), np.uint8)
@@ -331,6 +333,8 @@ class Post:
             if out is img:
                 out = img.copy()
             op = int(rnd(seed, i, 5) * 9)
+            if op == 5 and not self.WORDS:
+                op = 7
             blk = out[y0:y0 + h, x0:x0 + w]
             if op == 0:                                   # shove sideways
                 sx = (int(rnd(seed, i, 6) * 12) - 6) * 30
@@ -345,7 +349,7 @@ class Post:
             elif op == 4:                                 # solid slab
                 out[y0:y0 + h, x0:x0 + w] = P[2 + int(rnd(seed, i, 8) * 4.99)]
             elif op == 5:                                 # pixel type
-                word = ("TENK", "10K", "T3NK", "G00DN3SS", "0X2710", "TENK 10K")[int(rnd(seed, i, 9) * 6)]
+                word = self.WORDS[int(rnd(seed, i, 9) * len(self.WORDS))]
                 cell = (2, 3, 5)[int(rnd(seed, i, 10) * 3)]
                 m = ticker_mask(word, cell, h // cell + 1, w // cell + 1, shift=c.n)[:h, :w]
                 fg = P[5 + int(rnd(seed, i, 11) * 1.99)]
@@ -393,8 +397,9 @@ class Post:
 
         # --- 808 impact: shockwave, then a crisp giant creature stamped over it
         a, st = c.imp_age, c.imp_str
-        if a < 14:
-            img = shock(img, a + 1, 46.0 * st * (1 - a / 14.0))
+        sk = fx.get("shock", 1.0)
+        if a < 14 and sk > 0:
+            img = shock(img, a + 1, 46.0 * st * (1 - a / 14.0) * sk)
         if a == 0:                                # over-expose the brightest third, never the whole frame
             L = lum(img)
             img = np.where((L > max(0.1, float(np.percentile(L[::4, ::4], 68))))[:, :, None], np.uint8(255), img)

@@ -13,22 +13,22 @@ One identity layer over one field per section; the eye-line never moves.
 """
 import numpy as np
 
-from lib import ACCENT, H, PAL, W, bayer, grid, pal, ramp, rnd, up
+from lib import ACCENT, H, PAL, W, bayer, grid, hash_u32, lum, pal, ramp, rnd, up
 from portraits import ACCENTF, CX, HUES, PALF, Cast, Mosher, cgrid, cmean, dim, eye_cells
-from render import SECTIONS, SPB, Engines, Post, assemble, collage, frame_of_beat, main, xor_mask
-from scenes import title_mask
+from render import SECTIONS, Engines, Post, collage, frame_of_beat, main
 
-FXF = {  # per-section glitch mix (post chain)
-    "INTRO": dict(scell=6, mosh=0.00, sort=0.4, wob=0.5, split=0.6, tear=0.5, storm=0.3, dust=0.0),
-    "A1":    dict(scell=4, mosh=0.00, sort=0.8, wob=0.6, split=1.0, tear=0.5, storm=0.4, dust=0.6),
-    "B1":    dict(scell=5, mosh=0.35, sort=0.3, wob=0.8, split=0.7, tear=0.8, storm=0.6, dust=0.4),
-    "A2":    dict(scell=5, mosh=0.00, sort=0.7, wob=0.5, split=1.0, tear=0.7, storm=0.5, dust=0.3),
-    "B2":    dict(scell=3, mosh=0.35, sort=0.6, wob=0.6, split=0.8, tear=0.7, storm=0.5, dust=0.3),
-    "A3":    dict(scell=4, mosh=0.00, sort=0.7, wob=0.5, split=1.0, tear=0.5, storm=0.4, dust=0.2),
-    "B3":    dict(scell=5, mosh=0.22, sort=0.4, wob=0.9, split=0.8, tear=1.0, storm=0.7, dust=0.3),
-    "C":     dict(scell=5, mosh=0.40, sort=0.3, wob=1.2, split=1.0, tear=1.0, storm=0.9, dust=0.2),
-    "A4":    dict(scell=4, mosh=0.15, sort=0.8, wob=0.6, split=1.0, tear=1.0, storm=0.8, dust=0.4),
-    "OUT":   dict(scell=10, mosh=0.45, sort=0.5, wob=1.0, split=0.6, tear=0.5, storm=0.3, dust=0.0),
+FXF = {  # per-section glitch mix (post chain). No raster wobble and no shockwave: the picture holds still
+    # between hits, and the hits are flashes (FPost.flash) rather than displacement.
+    "INTRO": dict(scell=6, mosh=0.00, sort=0.40, wob=0, shock=0, split=0.4, tear=0.20, storm=0.20, dust=0.0),
+    "A1":    dict(scell=4, mosh=0.00, sort=0.60, wob=0, shock=0, split=0.5, tear=0.20, storm=0.25, dust=0.6),
+    "B1":    dict(scell=5, mosh=0.15, sort=0.25, wob=0, shock=0, split=0.4, tear=0.30, storm=0.40, dust=0.4),
+    "A2":    dict(scell=5, mosh=0.00, sort=0.50, wob=0, shock=0, split=0.5, tear=0.25, storm=0.30, dust=0.3),
+    "B2":    dict(scell=3, mosh=0.15, sort=0.45, wob=0, shock=0, split=0.4, tear=0.25, storm=0.30, dust=0.3),
+    "A3":    dict(scell=4, mosh=0.00, sort=0.50, wob=0, shock=0, split=0.5, tear=0.20, storm=0.25, dust=0.2),
+    "B3":    dict(scell=5, mosh=0.12, sort=0.30, wob=0, shock=0, split=0.4, tear=0.30, storm=0.40, dust=0.3),
+    "C":     dict(scell=5, mosh=0.25, sort=0.25, wob=0, shock=0, split=0.6, tear=0.40, storm=0.60, dust=0.2),
+    "A4":    dict(scell=4, mosh=0.08, sort=0.60, wob=0, shock=0, split=0.5, tear=0.35, storm=0.50, dust=0.4),
+    "OUT":   dict(scell=10, mosh=0.15, sort=0.40, wob=0, shock=0, split=0.3, tear=0.20, storm=0.20, dust=0.0),
 }
 LAST_HIT = 4619
 BRUT_D = pal("#000000", "#000000", "#0e0e0e", "#5a000c", "#5a000c", "#3a3a3a", "#3a3a3a")
@@ -46,7 +46,7 @@ def cadence(sec, lb):
 class Seq:
     """The face clock: which frames bring a new sitter, and how long each one has."""
 
-    def __init__(self, G):
+    def __init__(self, G, hits):
         N = G.N
         ev = {0, frame_of_beat(8), frame_of_beat(16)}
         for name, b0, b1 in SECTIONS[1:]:
@@ -54,7 +54,13 @@ class Seq:
             while b < b1:
                 ev.add(frame_of_beat(b))
                 b += cadence(name, b - b0)
-        ev = sorted(f for f in ev if f < N)
+        # the beat grid runs a frame or two ahead of the audible attack: land each change on the hit itself
+        snap = np.array(sorted(set(G.imp_frames.tolist()) | set(hits.frames.tolist())))
+
+        def on_hit(f):
+            k = np.searchsorted(snap, f)
+            return int(snap[k]) if k < len(snap) and snap[k] - f <= 3 else f
+        ev = sorted({on_hit(f) for f in ev if f < N})
         self.tick = np.zeros(N, np.int64)
         self.age = np.zeros(N, np.int64)
         self.dur = np.zeros(N, np.int64)
@@ -65,12 +71,41 @@ class Seq:
             self.dur[f:end] = end - f
 
 
+class Hits:
+    """The drum hits: broadband onsets that stand out from the ones around them. (The kick band alone follows
+    the bass slides; these sit on the half-beat grid.) Flashes and datamosh pushes are locked to them."""
+
+    def __init__(self, G, rel=0.75, floor=0.35, gap=4, win=170):
+        v, N = G.F["on_all"].astype(np.float32), G.N
+        pk = np.array([n for n in range(2, N - 2) if v[n] >= floor and v[n] == v[n - 2:n + 3].max()])
+        hits = []
+        for n in pk:
+            ref = float(np.percentile(v[pk[(pk >= n - win) & (pk <= n + win)]], 85))
+            if v[n] < rel * ref:
+                continue
+            if hits and n - hits[-1][0] < gap:
+                if v[n] / ref > hits[-1][1]:
+                    hits[-1] = (int(n), float(v[n] / ref))
+                continue
+            hits.append((int(n), float(v[n] / ref)))
+        self.frames = np.array([h[0] for h in hits])
+        self.age = np.full(N, 999, np.int64)             # frames since the last hit
+        self.rel = np.zeros(N, np.float32)               # how far that hit stood out (0.75 .. ~1.5)
+        self.pulse = np.zeros(N, np.float32)
+        for k, (f, s) in enumerate(hits):
+            end = hits[k + 1][0] if k + 1 < len(hits) else N
+            self.age[f:end] = np.arange(end - f)
+            self.rel[f:end] = s
+            self.pulse[f:end] = min(1.0, s) * 0.6 ** np.arange(end - f)
+
+
 class FEngines(Engines):
     def __init__(self, G):
         super().__init__(G)
         self.K = G.cast = Cast(G.args.cast)
         self.M = Mosher()
-        self.seq = Seq(G)
+        G.hits = Hits(G)
+        self.seq = Seq(G, G.hits)
 
 
 def over(img, fig, field):
@@ -105,6 +140,8 @@ def draw_scene(c, E):
     i = c.face = K.face(tick)
     s, lb = c.sec, c.lb
     c.anchor = 0                           # zoom of the head whose eyes the post chain must leave alone (0 = none)
+    c.hitp = float(G.hits.pulse[n])
+    c.fill *= 0.35                         # build-ups before the drops stay readable
 
     if s == "INTRO":                       # a lamp lattice wakes up: 9 lamps wide, then 18, 36, 54
         P = c.storm_pal = PAL["PHOS"]
@@ -112,14 +149,6 @@ def draw_scene(c, E):
         i = c.face = K.bold[tick % 3]
         S = M.step(c, K.single(i), tick, age, 12, drag=0.0, push=0.3, hard=n == 0)
         img, _ = K.lamps(c, S, P, pitch, size=min(1.15, 0.8 + 0.5 * c.loud), flick=0.03)
-        f8, f16, f22 = frame_of_beat(8), frame_of_beat(16), frame_of_beat(22)
-        if n >= f22:
-            word = ("TENK", "T3NK", "10K", "TENK", "1OK", "T3NK")[(n // 2) % 6]
-            c.overlay = (title_mask(word), "card")
-        elif f16 <= n < f16 + int(2.5 * SPB):
-            c.overlay = (assemble(title_mask("10K"), n - f16, n), "card")
-        elif f8 <= n < f8 + int(3 * SPB):
-            c.overlay = (assemble(title_mask("TENK"), n - f8, n), "card")
         return img
 
     if s == "A1":                          # boiling relief heads growing out of the spectrogram totem
@@ -127,7 +156,7 @@ def draw_scene(c, E):
         ph = int(lb // 16)
         z = c.anchor = (1, 1.5, 1, 2)[ph]
         tgt = K.quilt(i, tick * 3 + c.kick_idx, 60, 0.12 + 0.3 * c.hat, z) if ph == 2 else K.single(i, z)
-        S = M.step(c, tgt, tick, age, 14, drag=0.10 + 0.25 * c.sub, push=0.8, seep=0.04)
+        S = M.step(c, tgt, tick, age, 14, drag=0.08, push=0.8, seep=0.04)
         field = E.totem.draw(c, dim(P, 0.5), cell=4, mode=("fall", "center", "fall", "center")[ph],
                              accent=dim(ACCENTF["BOIL"], 0.5))
         if ph == 2:
@@ -142,7 +171,7 @@ def draw_scene(c, E):
             P = c.storm_pal = PALF["MOSH"]
             c.anchor = 1.5
             tgt = K.quilt(i, tick, 60, 0.3, 1.5) if tick % 4 == 3 else K.single(i, 1.5)
-            S = M.step(c, tgt, tick, age, min(dur, 12), drag=0.28 + 0.2 * c.bass, push=1.2, seep=0.05)
+            S = M.step(c, tgt, tick, age, min(dur, 12), drag=0.2, push=1.2, seep=0.05)
             cell = 60 if age < 1 else 30 if age < 3 else 12 if age < 5 else 6 if age < 8 else 4
             img, fig = K.cells(c, S, P, cell, "bayer" if cell <= 6 else "none", gain=1.08)
             m = rim(fig, 6) if cell <= 6 else None
@@ -153,7 +182,7 @@ def draw_scene(c, E):
         P = c.storm_pal = PAL["HOT"]
         c.sym = 0 if lb < 48 else 1                      # last four bars: every head is folded into a symmetric one
         z = c.anchor = 1.5 if lb < 48 else 1
-        S = M.step(c, K.single(i, z), tick, age, min(dur, 10), drag=0.22 + 0.2 * c.bass, push=1.2, seep=0.05)
+        S = M.step(c, K.single(i, z), tick, age, min(dur, 10), drag=0.18, push=1.2, seep=0.05)
         level = 0 if age < 2 else 1 if age < 4 else 2
         img, fig = K.facets(c, S, P, i, z, level, jitter=0.05, wire=ACCENT["HOT"] if c.kick > 0.55 else None,
                             anomaly=pal("#00f0ff", "#ffffff"))
@@ -171,7 +200,7 @@ def draw_scene(c, E):
             return K.wall(c, P, detail=0.35 + 0.5 * lb / 16.0, eq=1.15, tick=tick + c.kick_idx // 2, accent=acc)
         field = K.wall(c, dim(P, 0.5), detail=0.95, eq=1.3, tick=tick + c.kick_idx // 2)
         z = c.anchor = 1 if lb < 24 else 1.5
-        S = M.step(c, K.single(i, z), tick, age, 16, drag=0.12 + 0.2 * c.sub, push=0.8, seep=0.04)
+        S = M.step(c, K.single(i, z), tick, age, 16, drag=0.08, push=0.8, seep=0.04)
         img, fig = K.cells(c, S, P, 3, "boil", gain=1.05)
         m = rim(fig, 6)
         img[m] = acc
@@ -181,9 +210,9 @@ def draw_scene(c, E):
         P = c.storm_pal = PALF["SPECTRAL"]
         c.anchor = 1.5
         j = K.face(tick // 2, 3) if tick % 2 else K.face(tick + 1, 5)
-        wv = G.wave_lp[n].repeat(H // G.wave_lp.shape[1])
-        seam = CX + (np.round(wv * (30 + 150 * c.bass) / 6) * 6).astype(np.int64)
-        S = M.step(c, K.split(i, j, seam, 1.5), tick, age, min(dur, 12), drag=0.22 + 0.2 * c.bass, bs=30,
+        band = np.arange(H) // 60
+        seam = CX + ((hash_u32(band, tick, 5) % np.uint32(5)).astype(np.int64) - 2) * 18 + (tick % 3 - 1) * 24
+        S = M.step(c, K.split(i, j, seam, 1.5), tick, age, min(dur, 12), drag=0.18, bs=30,
                    push=1.1, seep=0.05)
         img, fig = spectral(c, K, S, P)
         m = rim(fig, 6, 1)
@@ -221,7 +250,7 @@ def draw_scene(c, E):
         P = c.storm_pal = PAL["BRUT"]
         idx = [K.face(tick, 5), K.face(tick // 4, 2), K.face(tick, 7), K.face(tick // 2, 9), K.face(tick, 11)]
         z = c.anchor = 1.5 if lb < 32 else 2
-        S = M.step(c, K.bands(idx, z), tick, age, 5, drag=0.32 + 0.3 * c.bass, bs=30, push=1.5, seep=0.1)
+        S = M.step(c, K.bands(idx, z), tick, age, 5, drag=0.3, bs=30, push=1.5, seep=0.1)
         if lb < 32:
             if int(lb // 8) % 2 == 0:
                 img, fig = K.cells(c, S, P, 5, "none", gain=1.1)
@@ -251,7 +280,7 @@ def draw_scene(c, E):
         if ph == 0:
             P = c.storm_pal = PAL["ROSE"]
             c.anchor = 1.5
-            S = M.step(c, K.single(i, 1.5), tick, age, 12, drag=0.12 + 0.25 * c.sub, push=0.8, seep=0.04)
+            S = M.step(c, K.single(i, 1.5), tick, age, 12, drag=0.08, push=0.8, seep=0.04)
             img, fig = K.relief(c, S, cell=2, z=1.5, tint=(pal("#b0126f", "#ff3fa4", "#ffb0dc", "#9dff00"),
                                                            pal("#4d0a3e", "#4d0a3e", "#b0126f", "#1a0016")))
             field = E.totem.draw(c, dim(P, 0.5), cell=2, fpr=0.5, mode="center", accent=dim(ACCENT["ROSE"], 0.5))
@@ -292,14 +321,11 @@ def draw_scene(c, E):
     fade = min(1.0, lb / 36.0)
     S = M.step(c, K.quilt(None, tick * 5 + int(c.beat), 60, 0.22 * (1 - fade)), tick, age, 18, drag=0.12, bs=30,
                push=0.5, seep=0.06)
-    if c.drop > 0.2:
-        c.overlay = (title_mask("TENK"), "xor")
     if n < LAST_HIT:
         cell = (4, 6, 10, 12, 20, 30)[min(5, int(lb / 7.0))]
         img, fig = K.cells(c, S, P, cell, "bayer" if cell <= 12 else "none", gain=1.05)
         return over(img, fig, (img.astype(np.float32) * 0.45).astype(np.uint8))
     img, _ = K.cells(c, K.mean, P, 60, "none", gain=1.1)
-    img = xor_mask(img, title_mask("10K"))
     gh, gw = grid(60)
     by, bx = cgrid(gh, gw)
     life = rnd(by, bx, 4242) * 0.9 + 0.1
@@ -308,8 +334,40 @@ def draw_scene(c, E):
     return img * up(life < min(1.0, c.loud * 2.1), 60)[:, :, None].astype(np.uint8)
 
 
+def expose(img, q):
+    """Burn everything brighter than the q-th percentile to white (a hard-edged flash, no fades)."""
+    L = lum(img)
+    thr = max(0.04, float(np.percentile(L[::4, ::4], q)))
+    return np.where((L > thr)[:, :, None], np.uint8(255), img)
+
+
 class FPost(Post):
+    WORDS = ()                                           # no type anywhere in this edition
+
     def __call__(self, c, img):
+        return self.flash(c, self.anchored(c, img))
+
+    def flash(self, c, img):
+        """Every hit is a flash. An 808 is a strobe: white-out, negative, then three decaying bursts.
+        A drum hit burns the lit part of the picture white for a frame or two, harder the more it stands out."""
+        a, hits, n = c.imp_age, self.G.hits, c.n
+        if a < 7:
+            if a == 1:
+                return 255 - img
+            if a % 2 == 0:
+                return expose(img, (25, 0, 45, 0, 65, 0, 82)[a])
+            return img
+        ha, hr = int(hits.age[n]), float(hits.rel[n])
+        if c.sec == "OUT" and c.lb > 16:
+            return img
+        if hr >= 0.9:
+            if ha < 3:
+                return expose(img, (30, 62, 85)[ha])
+        elif ha < 2:
+            return expose(img, (55, 82)[ha])
+        return img
+
+    def anchored(self, c, img):
         """Identity anchors hold still while the texture churns: whatever the glitch chain does to the
         picture, the eyes come through it untouched, in a ragged window of cells."""
         out = super().__call__(c, img)
@@ -321,7 +379,7 @@ class FPost(Post):
             img = np.concatenate([img[:, :W // 2], img[:, W // 2 - 1::-1]], 1)
         d = eye_cells(6, z)
         yy, xx = cgrid(*d.shape)
-        keep = d + (rnd(yy, xx, c.n // 3) - 0.5) * 0.5 < 1.0 - 0.7 * c.fill
+        keep = d + (rnd(yy, xx, getattr(c, "face", 0)) - 0.5) * 0.5 < 1.0 - 0.7 * c.fill
         return np.where(up(keep, 6)[:, :, None], img, out)
 
     def stamp(self, c, a, st):
