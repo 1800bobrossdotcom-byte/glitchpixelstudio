@@ -97,3 +97,57 @@ How it works:
 | OUT | the average of the whole cast, losing resolution with the filter | black |
 
 The song, the rendered video and the portrait images are not checked in.
+
+## Imagined edition (SENDER)
+
+A second piece on the same machine: another song, and a cast of people who
+never existed. The picture holds still between drum hits, every hit is a
+flash, and there is no type.
+
+```bash
+python3 analyze.py sender.wav features.npz 164     # tempo of this song; the section map is in render_sender.py
+python3 faces.py fetch work                        # same open-access pool as above (or work/own/)
+python3 imagine.py work 144                        # -> work/imagined.npz
+python3 render_sender.py features.npz --cast work/imagined.npz --lossless --out master.mkv
+./encode.sh master.mkv sender.mp3 sender-imagined.mp4
+```
+
+How a face is imagined (`imagine.py`):
+
+- **Shape.** The 468 landmarks of every usable portrait in the pool (300 here)
+  are aligned on the shared eye-line and reduced to principal components. A
+  new face is a random draw from that model, pushed a little past what any
+  one person has and pulled two-thirds of the way toward symmetry. Its head,
+  jaw, eye spacing, nose and mouth belong to no source.
+- **Surface.** An identikit. Skin is the average of three donors, the eyes
+  come from a fourth (one with open eyes and a dark iris), the nose from a
+  fifth (one facing the viewer), the mouth from a sixth, hair and shoulders
+  from the first. Every donor is warped triangle by triangle onto the invented
+  shape. Features lend their drawing, not their lighting, and the face is
+  joined to the head in two bands (light and shade over a wide margin, detail
+  over a narrow one), so it does not sit on it like a mask.
+- **Same format as a real cast**, so every portrait engine runs unchanged.
+  `DONORS.md` lists the pool; `work/imagined.json` records which works each
+  face was mixed from.
+
+What is different in the timeline (`render_sender.py`):
+
+- `render.configure(bpm, t0, sections)` points the shared driver at a new song.
+- Grounds are drawn from the frame of the last hit, the pixel-sort depth is
+  sampled there, and the post chain is keyed off the hit pulse, so nothing
+  flows or bends between hits. A snare roll counts as a run of light hits.
+- New engines: `Cast.points` (the landmarks as a constellation), mesh wire
+  inside `Cast.hull`, and a top-to-bottom "received line by line" arrival in
+  `Mosher` (`order="scan"`).
+
+| Section (beats) | Figure | Ground |
+| --- | --- | --- |
+| INTRO 0-32 | a face is imagined: points, mesh, flat planes, skin | black |
+| BUILD 32-64 | blue pixel heads arriving line by line | spectrogram totem |
+| V1 64-96 | idol: dark head, the whole face lit by each 808, then only its features | automaton |
+| V2 96-160 | progressive-load heads in teal and coral, then twins sharing one head | plasma, tunnel |
+| V3 160-208 | engraved heads, then lamp-lattice heads one a beat | wall of the cast, data rain |
+| RISE 208-224 | the whole cast as a wall that gets finer with the roll, then half-beat heads | none |
+| DROP 224-288 | low-poly heads folded symmetric, then exquisite-corpse heads in black, white and red | plasma, bitfields |
+| DROP2 288-352 | patchwork heads, then half-beat cuts through every engine | none |
+| OUT 352-384 | the average of everyone imagined, in fewer and fewer lamps, down to one | black |

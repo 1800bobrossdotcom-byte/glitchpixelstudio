@@ -1,6 +1,6 @@
 """Audio -> per-video-frame features for the TENK glitch piece.
 
-    python3 analyze.py song.wav features.npz
+    python3 analyze.py song.wav features.npz [bpm]
 
 Everything the renderer reacts to comes out of this file: band envelopes,
 onset pulses, the 808 "impact" hits, dropouts, a log spectrum per frame and a
@@ -152,4 +152,6 @@ def main(wav, out):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 3:
+        BPM = float(sys.argv[3])
     main(sys.argv[1], sys.argv[2])

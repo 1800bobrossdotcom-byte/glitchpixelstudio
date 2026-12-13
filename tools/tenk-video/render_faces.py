@@ -46,9 +46,9 @@ def cadence(sec, lb):
 class Seq:
     """The face clock: which frames bring a new sitter, and how long each one has."""
 
-    def __init__(self, G, hits):
+    def __init__(self, G, hits, cadence=cadence, intro=(0, 8, 16)):
         N = G.N
-        ev = {0, frame_of_beat(8), frame_of_beat(16)}
+        ev = {frame_of_beat(b) if b > 0 else 0 for b in intro}
         for name, b0, b1 in SECTIONS[1:]:
             b = float(b0)
             while b < b1:
@@ -75,12 +75,15 @@ class Hits:
     """The drum hits: broadband onsets that stand out from the ones around them. (The kick band alone follows
     the bass slides; these sit on the half-beat grid.) Flashes and datamosh pushes are locked to them."""
 
-    def __init__(self, G, rel=0.75, floor=0.35, gap=4, win=170):
+    def __init__(self, G, rel=0.75, floor=0.35, gap=4, win=170, rolls=()):
+        """rolls: (frame0, frame1) spans (a snare roll, a riser) where every peak counts, as a lighter hit."""
         v, N = G.F["on_all"].astype(np.float32), G.N
         pk = np.array([n for n in range(2, N - 2) if v[n] >= floor and v[n] == v[n - 2:n + 3].max()])
         hits = []
         for n in pk:
             ref = float(np.percentile(v[pk[(pk >= n - win) & (pk <= n + win)]], 85))
+            if any(f0 <= n < f1 for f0, f1 in rolls):
+                ref = v[n] / 0.8
             if v[n] < rel * ref:
                 continue
             if hits and n - hits[-1][0] < gap:
@@ -92,9 +95,11 @@ class Hits:
         self.age = np.full(N, 999, np.int64)             # frames since the last hit
         self.rel = np.zeros(N, np.float32)               # how far that hit stood out (0.75 .. ~1.5)
         self.pulse = np.zeros(N, np.float32)
+        self.idx = np.zeros(N, np.int64)                 # how many hits have landed so far
         for k, (f, s) in enumerate(hits):
             end = hits[k + 1][0] if k + 1 < len(hits) else N
             self.age[f:end] = np.arange(end - f)
+            self.idx[f:end] = k + 1
             self.rel[f:end] = s
             self.pulse[f:end] = min(1.0, s) * 0.6 ** np.arange(end - f)
 

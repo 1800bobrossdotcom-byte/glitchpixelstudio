@@ -193,6 +193,24 @@ class Cast:
             self._mesh_cache[key] = (lab, len(tri), wire)
         return self._mesh_cache[key]
 
+    def hull(self, i, z=1):
+        """The face of sitter i as a filled outline (the convex hull of the landmarks)."""
+        ty = EYE_Y if z < 2 else int(H * 0.44)
+        L = (self.lm[i][:468] - (CX, EYE_Y)) * z + (CX, ty)
+        m = np.zeros((H, W), np.uint8)
+        cv2.fillConvexPoly(m, cv2.convexHull(L.astype(np.int32)), 1)
+        return m > 0
+
+    def points(self, i, z=1, frac=1.0, size=3, seed=0):
+        """The geometry on its own: sitter i's landmarks as dots on a `size` grid. frac: share of them shown."""
+        ty = EYE_Y if z < 2 else int(H * 0.44)
+        L = (self.lm[i][:468] - (CX, EYE_Y)) * z + (CX, ty)
+        L = L[rnd(np.arange(468), 3, seed) < frac]
+        gy, gx = np.clip(L[:, 1] // size, 0, H // size - 1).astype(np.int64), np.clip(L[:, 0] // size, 0, W // size - 1).astype(np.int64)
+        m = np.zeros((H // size, W // size), bool)
+        m[gy, gx] = True
+        return up(m, size)
+
     # ------------------------------------------------------------ engines ---
     def cells(self, c, S, P, cell=4, dither="bayer", gain=1.0, gamma=1.0, seed=0):
         """Tone through a palette ramp on a cell grid: the plain pixel portrait."""
@@ -351,7 +369,7 @@ class Mosher:
     def __init__(self):
         self.S = None
 
-    def step(self, c, target, tick, age, dur, drag=0.2, bs=20, push=1.0, seep=0.0, hard=False):
+    def step(self, c, target, tick, age, dur, drag=0.2, bs=20, push=1.0, seep=0.0, hard=False, order="eyes"):
         if self.S is None or hard:
             self.S = target.copy()
             return self.S
@@ -371,7 +389,10 @@ class Mosher:
         moved = mosh(self.S, mvx, mvy, bs)
         if seep > 0:                                        # the new face ghosts up through the smear
             moved = (moved + (target.astype(np.float32) - moved) * seep).astype(np.uint8)
-        thr = r / r.max() * 0.72 + rnd(by, bx, tick * 13 + 5) * 0.28
+        if order == "scan":                                 # received line by line, top to bottom
+            thr = by / gh * 0.86 + rnd(by, bx, tick * 13 + 5) * 0.14 + 0 * bx
+        else:                                               # eyes first
+            thr = r / r.max() * 0.72 + rnd(by, bx, tick * 13 + 5) * 0.28
         hold = vnoise(bx * 0.21 + 0 * by, by * 0.21 + 0 * bx, 31 + tick) < drag
         fresh = ((age + 1.0) / max(dur, 1.0) >= thr) & ~hold
         self.S = np.where(up(fresh, bs)[:, :, None], target, moved)

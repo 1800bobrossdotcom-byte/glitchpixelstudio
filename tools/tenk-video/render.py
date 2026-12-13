@@ -46,6 +46,13 @@ ENCODE = ["-vf", "scale=1080:1920:flags=neighbor:out_color_matrix=bt709:out_rang
           "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
 
 
+def configure(bpm, t0, sections):
+    """Point the shared driver at another song: tempo, first downbeat (s) and section map (name, beat0, beat1)."""
+    global BPM, T0, SPB
+    BPM, T0, SPB = float(bpm), float(t0), 60.0 / bpm * FPS
+    SECTIONS[:] = sections
+
+
 def frame_of_beat(b):
     return int(round((T0 + b * 60.0 / BPM) * FPS))
 
