@@ -180,6 +180,8 @@ class Brain:
         if void is not None and not self.caged:           # cage just closed: flood the glyphs
             s2[(rnd(yy, xx, c.n + 99) < 0.4) & ~void] = 1
         self.caged = void is not None
+        if free is not None and len(free) == 0:            # the void covers everything: nowhere to seed
+            k = 0
         for i in range(k if free is None else k * 3):
             if free is not None:
                 y, x = free[int(rnd(c.n, i, 4) * len(free))]

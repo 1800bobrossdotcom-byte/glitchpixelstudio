@@ -128,7 +128,7 @@ class Ctx:
     pass
 
 
-def make_ctx(G, n):
+def make_ctx(G, n, fx=None):
     c = Ctx()
     c.G, c.n, c.t = G, n, n / FPS
     c.beat = float(G.beat[n])
@@ -136,7 +136,7 @@ def make_ctx(G, n):
     c.sec, c.b0, c.b1 = SECTIONS[c.si]
     c.lb = max(0.0, c.beat - c.b0)
     c.len = c.b1 - c.b0
-    c.fx = FX[c.sec]
+    c.fx = (fx or FX)[c.sec]
     c.kick, c.snare, c.hat = float(G.pk[n]), float(G.ps[n]), float(G.ph[n])
     for k, v in G.env.items():
         setattr(c, k, float(v[n]))
@@ -317,7 +317,9 @@ class Post:
 
     def storm(self, c, img, count, seed):
         out = img
-        P = PAL[("COOL", "HOT", "ACID", "VAPOR", "EMBER", "PRISM", "BRUT")[c.si % 7]]
+        P = getattr(c, "storm_pal", None)
+        if P is None:
+            P = PAL[("COOL", "HOT", "ACID", "VAPOR", "EMBER", "PRISM", "BRUT")[c.si % 7]]
         for i in range(count):
             w = (1 + int(rnd(seed, i, 1) ** 1.6 * 9)) * 30
             h = (1, 1, 2, 2, 3, 5)[int(rnd(seed, i, 2) * 6)] * 30
@@ -358,6 +360,17 @@ class Post:
                 out[y0:y0 + h, x0:x0 + w] = blk[:, :1]
         return out
 
+    def stamp(self, c, a, st):
+        """What an 808 impact stamps over the picture: a giant creature."""
+        sp = sprite_bits(np.array([[c.imp_idx * 977 + 5]]), 0.55)[0, 0]
+        cell = 60 if st < 0.8 else 90
+        gate = rnd(np.arange(5)[:, None], np.arange(5)[None, :], c.n // 2) > (a - 3) / 7.0
+        m = (sp & gate).repeat(cell, 0).repeat(cell, 1)
+        y0, x0 = (H - 5 * cell) // 2 // 30 * 30, (W - 5 * cell) // 2
+        full = np.zeros((H, W), bool)
+        full[y0:y0 + 5 * cell, x0:x0 + 5 * cell] = m
+        return full
+
     def __call__(self, c, img):
         G, fx, n = self.G, c.fx, c.n
         bar = int(c.beat // 4)
@@ -386,14 +399,9 @@ class Post:
             L = lum(img)
             img = np.where((L > max(0.1, float(np.percentile(L[::4, ::4], 68))))[:, :, None], np.uint8(255), img)
         if a < 10 and c.sec != "OUT":
-            sp = sprite_bits(np.array([[c.imp_idx * 977 + 5]]), 0.55)[0, 0]
-            cell = 60 if st < 0.8 else 90
-            gate = rnd(np.arange(5)[:, None], np.arange(5)[None, :], n // 2) > (a - 3) / 7.0
-            m = (sp & gate).repeat(cell, 0).repeat(cell, 1)
-            y0, x0 = (H - 5 * cell) // 2 // 30 * 30, (W - 5 * cell) // 2
-            full = np.zeros((H, W), bool)
-            full[y0:y0 + 5 * cell, x0:x0 + 5 * cell] = m
-            img = np.where(full[:, :, None], np.uint8(255), img) if a < 3 else xor_mask(img, full)
+            full = self.stamp(c, a, st)
+            if full is not None:
+                img = np.where(full[:, :, None], np.uint8(255), img) if a < 3 else xor_mask(img, full)
 
         # --- datamosh: hold blocks of the previous frame and push them along a flow
         if fx["mosh"] > 0 and not cut:
@@ -482,12 +490,13 @@ class Post:
 
 
 # ============================================================== DRIVER ======
-def render_range(G, f0, f1, sink, warm=0, progress=True):
-    E, post = Engines(G), Post(G)
+def render_range(G, f0, f1, sink, warm=0, progress=True, kit=None):
+    mk_engines, scene, mk_post, fx = kit or (Engines, draw_scene, Post, FX)
+    E, post = mk_engines(G), mk_post(G)
     t0 = time.time()
     for n in range(max(0, f0 - warm), f1):
-        c = make_ctx(G, n)
-        img = post(c, draw_scene(c, E))
+        c = make_ctx(G, n, fx)
+        img = post(c, scene(c, E))
         if n >= f0:
             sink(n, img)
         if progress and (n - f0) % 150 == 149:
@@ -495,7 +504,7 @@ def render_range(G, f0, f1, sink, warm=0, progress=True):
             print(f"  frame {n + 1}/{f1}  {(n - f0 + 1) / el:.1f} fps", file=sys.stderr, flush=True)
 
 
-def main():
+def main(kit=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("features")
     ap.add_argument("--audio")
@@ -510,8 +519,10 @@ def main():
     ap.add_argument("--cols", type=int, default=8)
     ap.add_argument("--warm", type=int, default=24)
     ap.add_argument("--scale", type=int, default=3, help="sheet thumbnails = canvas / scale")
+    ap.add_argument("--cast", help="cast.npz from faces.py (portrait edition only)")
     a = ap.parse_args()
     G = Globals(a.features)
+    G.args = a
 
     if a.sheet:
         if ":" in a.frames:
@@ -529,7 +540,7 @@ def main():
         want = set(frames)
         for r0, r1 in runs:
             render_range(G, r0, r1 + 1, lambda n, im: thumbs.__setitem__(n, im[::a.scale, ::a.scale]) if n in want else None,
-                         warm=a.warm, progress=False)
+                         warm=a.warm, progress=False, kit=kit)
         tw, th = W // a.scale, H // a.scale
         rows = (len(frames) + a.cols - 1) // a.cols
         sheet = Image.new("RGB", (a.cols * (tw + 4), rows * (th + 4)), (40, 40, 40))
@@ -554,7 +565,7 @@ def main():
             cmd += ["-c:a", "aac", "-b:a", "320k", "-map", "0:v", "-map", "1:a"]
         cmd += ["-movflags", "+faststart", "-t", f"{(f1 - f0) / FPS:.4f}", a.out]
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    render_range(G, f0, f1, lambda n, im: ff.stdin.write(im.tobytes()), warm=0 if f0 == 0 else 30)
+    render_range(G, f0, f1, lambda n, im: ff.stdin.write(im.tobytes()), warm=0 if f0 == 0 else 30, kit=kit)
     ff.stdin.close()
     ff.wait()
     print("wrote", a.out)
