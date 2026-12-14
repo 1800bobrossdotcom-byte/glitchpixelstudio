@@ -316,6 +316,7 @@ def draw_scene(c, E):
 # ============================================================ POST FX =======
 class Post:
     WORDS = ("TENK", "10K", "T3NK", "G00DN3SS", "0X2710", "TENK 10K")     # pixel type inside glitch blocks
+    IMPACT_BURN = True                                    # an 808 over-exposes the brightest third of the frame
 
     def __init__(self, G):
         self.G = G
@@ -407,7 +408,7 @@ class Post:
         sk = fx.get("shock", 1.0)
         if a < 14 and sk > 0:
             img = shock(img, a + 1, 46.0 * st * (1 - a / 14.0) * sk)
-        if a == 0:                                # over-expose the brightest third, never the whole frame
+        if a == 0 and self.IMPACT_BURN:           # over-expose the brightest third, never the whole frame
             L = lum(img)
             img = np.where((L > max(0.1, float(np.percentile(L[::4, ::4], 68))))[:, :, None], np.uint8(255), img)
         if a < 10 and c.sec != "OUT":

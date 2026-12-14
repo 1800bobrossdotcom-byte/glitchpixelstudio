@@ -151,3 +151,45 @@ What is different in the timeline (`render_sender.py`):
 | DROP 224-288 | low-poly heads folded symmetric, then exquisite-corpse heads in black, white and red | plasma, bitfields |
 | DROP2 288-352 | patchwork heads, then half-beat cuts through every engine | none |
 | OUT 352-384 | the average of everyone imagined, in fewer and fewer lamps, down to one | black |
+
+## DEF edition
+
+The imagined-faces piece as a glitch piece for def.social, built for boosted
+posts. DEF is inside the picture rather than on top of it:
+
+- **The disc.** Every 808 stamps DEF's red disc into the frame, giant, its
+  letters cut through to the face. The strobe flips everything around it,
+  then it breaks up block by block.
+- **The lines.** DEF's own lines ("Made for humans.", "No bots allowed.",
+  "No algorithm.", "def.social", "Make your @name") plus "None of these people
+  exist." about the cast. They are set in DEF's type (Departure Mono) on its
+  pixel grid, each full stop a red square, and drawn the way the section draws
+  faces: plotted as dots, loaded in blocks, lit as lamps, or as a hard
+  outlined print with red and cyan ghosts. The glitch chain tears and sorts
+  them on the hits; between hits they snap back clean, like the eyes.
+- **Glitch blocks** carry DEF's words, and the last lamp left at the end is
+  the red full stop of def.social.
+- **Flashing is capped** (`flashsafe.py`): where the picture would flash
+  more than three times a second over a large part of the screen, those cells
+  hold the previous frame instead. The count runs on four grids of cells
+  laid half a cell apart, so flashing cannot slip between the cells of one
+  grid, and over both the whole frame and the 4:5 feed crop.
+  `python3 flashsafe.py video.mp4` measures any video against the same rule
+  (an approximation of the WCAG / broadcast three-flash limit, not a
+  certified test).
+
+```bash
+mkdir -p brand    # DEF's own files: def.social/fonts/departure-mono-regular.woff2 and def.social/favicon.svg
+python3 render_def.py features.npz --cast work/imagined.npz --brand brand --lossless --out def.mkv
+./encode_cut.sh def.mkv sender.mp3 def-full.mp4                        # 2:20, 1080x1920
+./encode_cut.sh def.mkv sender.mp3 def-30s.mp4 2284 900                # the roll and the drop, 30 s
+./encode_cut.sh def.mkv sender.mp3 def-11s.mp4 2416 333                # 11.1 s, a DEF loop's length
+./encode_cut.sh def.mkv sender.mp3 def-30s-4x5.mp4 2284 900 4x5        # middle 4:5 for feeds, 1080x1350
+python3 flashsafe.py def-*.mp4
+```
+
+The line timeline is written so both cuts stand alone: each opens on
+"None of these people exist." and reaches def.social and "Make your @name"
+before it ends (the 30 s cut then closes on the giant red DEF of the last 808).
+All type sits inside the area that Reels, Stories and a 4:5 feed crop all
+show (clear of the top 14%, the bottom 35% and 6% of each side).
